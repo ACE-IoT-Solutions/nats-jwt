@@ -4,6 +4,26 @@
 [![Crates.io](https://img.shields.io/crates/v/nats-jwt)](https://crates.io/crates/nats-jwt)
 [![Docs.rs](https://docs.rs/nats-jwt/badge.svg)](https://docs.rs/nats-jwt)
 
+## Temporary ACE-IoT fork
+
+This fork upgrades `nkeys` to 0.6 and requires Rust 1.88 or newer. It also
+requires `curve25519-dalek` 5.1 or newer so a downstream lockfile cannot select
+the vulnerable 5.0 backend. Use an exact reviewed Git commit until upstream
+publishes a compatible release; no crates.io release is made by this fork.
+
+Version 0.4 reflects the changed public `KeyPair` re-export and minimum Rust
+version. Consumers that use `nkeys` directly must also use its 0.6 API. JWT
+claims, signature input bytes and NKEY seed encoding are unchanged. This fork
+alone does not migrate other dependencies in an application's crypto graph.
+
+Validation on macOS ARM64: four unit tests and two doctests pass on Rust 1.88
+and 1.90; Clippy passes with denied warnings and Cargo audit reports no
+vulnerabilities. Dependency resolution refuses curve25519-dalek 5.0. A separate
+NATS 2.14 broker check loaded seeds and verified a JWT from nkeys 0.4, accepted
+newly signed account/user JWTs and authenticated pub/sub before and after broker
+restart, and rejected a wrong nonce signer and a tampered JWT. These local
+results do not establish application-wide migration or upstream CI acceptance.
+
 <!-- cargo-sync-readme start -->
 
 Generate JWTs signed using NKEYs for use with [NATS](https://nats.io)
