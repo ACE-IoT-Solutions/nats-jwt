@@ -539,7 +539,8 @@ impl Token<Account> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    // Keep these helpers compatible with serde_json 1.0.0 for minimal-versions CI.
+    use serde_json::Value;
 
     fn verified_claims(token: &str, issuer: &KeyPair) -> Value {
         let parts: Vec<_> = token.split('.').collect();
@@ -559,7 +560,7 @@ mod tests {
             .is_err());
         let payload = BASE64URL_NOPAD.decode(parts[1].as_bytes()).unwrap();
         let mut changed: Value = serde_json::from_slice(&payload).unwrap();
-        changed["name"] = json!("tampered");
+        changed["name"] = Value::String("tampered".to_owned());
         let changed = BASE64URL_NOPAD.encode(&serde_json::to_vec(&changed).unwrap());
         assert!(public
             .verify(format!("{}.{}", parts[0], changed).as_bytes(), &signature)
@@ -594,20 +595,20 @@ mod tests {
         assert_eq!(claims["nats"]["version"], 2);
         assert_eq!(
             claims["nats"]["signing_keys"],
-            json!([delegate.public_key()])
+            serde_json::to_value([delegate.public_key()]).unwrap()
         );
         assert_eq!(claims["nats"]["limits"]["conn"], 100);
         assert_eq!(claims["nats"]["limits"]["imports"], 4);
         assert_eq!(claims["nats"]["limits"]["exports"], 5);
         assert_eq!(claims["nats"]["limits"]["leaf"], 2);
-        assert_eq!(claims["nats"]["limits"]["wildcards"], false);
+        assert_eq!(claims["nats"]["limits"]["wildcards"].as_bool(), Some(false));
         assert_eq!(
             claims["nats"]["default_permissions"]["pub"]["allow"],
-            json!(["site.>"])
+            serde_json::to_value(["site.>"]).unwrap()
         );
         assert_eq!(
             claims["nats"]["default_permissions"]["pub"]["deny"],
-            json!(["site.private.>"])
+            serde_json::to_value(["site.private.>"]).unwrap()
         );
     }
 
@@ -634,10 +635,19 @@ mod tests {
         assert_eq!(claims["nats"]["subs"], 10);
         assert_eq!(claims["nats"]["payload"], 1024);
         assert_eq!(claims["nats"]["data"], 2048);
-        assert_eq!(claims["nats"]["pub"]["allow"], json!(["telemetry.>"]));
-        assert_eq!(claims["nats"]["sub"]["allow"], json!(["_INBOX.>"]));
-        assert_eq!(claims["nats"]["sub"]["deny"], json!(["private.>"]));
-        assert_eq!(claims["nats"]["bearer_token"], false);
+        assert_eq!(
+            claims["nats"]["pub"]["allow"],
+            serde_json::to_value(["telemetry.>"]).unwrap()
+        );
+        assert_eq!(
+            claims["nats"]["sub"]["allow"],
+            serde_json::to_value(["_INBOX.>"]).unwrap()
+        );
+        assert_eq!(
+            claims["nats"]["sub"]["deny"],
+            serde_json::to_value(["private.>"]).unwrap()
+        );
+        assert_eq!(claims["nats"]["bearer_token"].as_bool(), Some(false));
     }
 
     #[test]

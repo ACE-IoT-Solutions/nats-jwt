@@ -8,6 +8,8 @@
   `curve25519-dalek` >=5.1 to exclude RUSTSEC-2026-0620.
 - Raise the minimum supported Rust version and its CI job to 1.88, matching the
   new crypto dependencies. The public `KeyPair` re-export now comes from nkeys 0.6.
+- Keep the compatibility tests working with the declared minimum `serde_json`
+  version (1.0.0), without raising dependency requirements or weakening assertions.
 - Preserve JWT serialization and signing bytes; add signature and retained-seed
   compatibility coverage. No crates.io publication is part of this fork.
 
