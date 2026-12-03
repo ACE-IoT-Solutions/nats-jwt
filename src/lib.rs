@@ -434,7 +434,7 @@ impl<T: IntoNatsClaims> Token<T> {
         let mut hasher = Sha256::new();
         hasher.update(claims_str);
         let claims_hash = hasher.finalize();
-        claims.jwt_id = BASE32HEX_NOPAD.encode(claims_hash.as_slice());
+        claims.jwt_id = BASE32HEX_NOPAD.encode(claims_hash.as_ref());
 
         let claims_str = serde_json::to_string(&claims).expect("claims serialisation cannot fail");
 
@@ -533,5 +533,149 @@ impl Token<Account> {
     pub fn allow_wildcards(mut self, allow_wildcards: bool) -> Self {
         self.kind.allow_wildcards = allow_wildcards;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Keep these helpers compatible with serde_json 1.0.0 for minimal-versions CI.
+    use serde_json::Value;
+
+    fn verified_claims(token: &str, issuer: &KeyPair) -> Value {
+        let parts: Vec<_> = token.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(
+            BASE64URL_NOPAD.decode(parts[0].as_bytes()).unwrap(),
+            JWT_HEADER.as_bytes()
+        );
+        let signature = BASE64URL_NOPAD.decode(parts[2].as_bytes()).unwrap();
+        assert_eq!(signature.len(), 64);
+        let transmitted = format!("{}.{}", parts[0], parts[1]);
+        let public = KeyPair::from_public_key(&issuer.public_key()).unwrap();
+        public.verify(transmitted.as_bytes(), &signature).unwrap();
+        let wrong_issuer = KeyPair::new_operator();
+        assert!(wrong_issuer
+            .verify(transmitted.as_bytes(), &signature)
+            .is_err());
+        let payload = BASE64URL_NOPAD.decode(parts[1].as_bytes()).unwrap();
+        let mut changed: Value = serde_json::from_slice(&payload).unwrap();
+        changed["name"] = Value::String("tampered".to_owned());
+        let changed = BASE64URL_NOPAD.encode(&serde_json::to_vec(&changed).unwrap());
+        assert!(public
+            .verify(format!("{}.{}", parts[0], changed).as_bytes(), &signature)
+            .is_err());
+        serde_json::from_slice(&payload).unwrap()
+    }
+
+    #[test]
+    fn account_jwt_preserves_authority_limits_permissions_and_expiry() {
+        let operator = KeyPair::new_operator();
+        let account = KeyPair::new_account();
+        let delegate = KeyPair::new_account();
+        let expiry = 2_000_000_000;
+        let token = Token::new_account(account.public_key())
+            .name("AHU \u{1f321}")
+            .add_signing_key(&delegate)
+            .max_connections(100)
+            .max_imports(4)
+            .max_exports(5)
+            .max_leaf_nodes(2)
+            .allow_wildcards(false)
+            .allow_publish("site.>")
+            .deny_publish("site.private.>")
+            .expires(expiry)
+            .sign(&operator);
+        let claims = verified_claims(&token, &operator);
+        assert_eq!(claims["iss"], operator.public_key());
+        assert_eq!(claims["sub"], account.public_key());
+        assert_eq!(claims["name"], "AHU \u{1f321}");
+        assert_eq!(claims["exp"], expiry);
+        assert_eq!(claims["nats"]["type"], "account");
+        assert_eq!(claims["nats"]["version"], 2);
+        assert_eq!(
+            claims["nats"]["signing_keys"],
+            serde_json::to_value([delegate.public_key()]).unwrap()
+        );
+        assert_eq!(claims["nats"]["limits"]["conn"], 100);
+        assert_eq!(claims["nats"]["limits"]["imports"], 4);
+        assert_eq!(claims["nats"]["limits"]["exports"], 5);
+        assert_eq!(claims["nats"]["limits"]["leaf"], 2);
+        assert_eq!(claims["nats"]["limits"]["wildcards"].as_bool(), Some(false));
+        assert_eq!(
+            claims["nats"]["default_permissions"]["pub"]["allow"],
+            serde_json::to_value(["site.>"]).unwrap()
+        );
+        assert_eq!(
+            claims["nats"]["default_permissions"]["pub"]["deny"],
+            serde_json::to_value(["site.private.>"]).unwrap()
+        );
+    }
+
+    #[test]
+    fn delegated_user_jwt_preserves_account_binding_and_permissions() {
+        let account = KeyPair::new_account();
+        let delegate = KeyPair::new_account();
+        let user = KeyPair::new_user();
+        let token = Token::new_user(account.public_key(), user.public_key())
+            .max_subscriptions(10)
+            .max_payload(1024)
+            .max_data(2048)
+            .allow_publish("telemetry.>")
+            .allow_subscribe("_INBOX.>")
+            .deny_subscribe("private.>")
+            .bearer_token(false)
+            .sign(&delegate);
+        let claims = verified_claims(&token, &delegate);
+        assert_eq!(claims["iss"], delegate.public_key());
+        assert_eq!(claims["sub"], user.public_key());
+        assert_eq!(claims["nats"]["issuer_account"], account.public_key());
+        assert_eq!(claims["nats"]["type"], "user");
+        assert_eq!(claims["nats"]["version"], 2);
+        assert_eq!(claims["nats"]["subs"], 10);
+        assert_eq!(claims["nats"]["payload"], 1024);
+        assert_eq!(claims["nats"]["data"], 2048);
+        assert_eq!(
+            claims["nats"]["pub"]["allow"],
+            serde_json::to_value(["telemetry.>"]).unwrap()
+        );
+        assert_eq!(
+            claims["nats"]["sub"]["allow"],
+            serde_json::to_value(["_INBOX.>"]).unwrap()
+        );
+        assert_eq!(
+            claims["nats"]["sub"]["deny"],
+            serde_json::to_value(["private.>"]).unwrap()
+        );
+        assert_eq!(claims["nats"]["bearer_token"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn omitted_permissions_and_expiry_stay_omitted() {
+        let account = KeyPair::new_account();
+        let user = KeyPair::new_user();
+        let claims = verified_claims(
+            &Token::new_user(account.public_key(), user.public_key()).sign(&account),
+            &account,
+        );
+        assert!(claims.get("exp").is_none());
+        assert!(claims["nats"].get("pub").is_none());
+        assert!(claims["nats"].get("sub").is_none());
+        assert_eq!(claims["nats"]["subs"], -1);
+        assert_eq!(claims["nats"]["data"], -1);
+        assert_eq!(claims["nats"]["payload"], -1);
+    }
+
+    #[test]
+    fn retained_seed_restores_the_same_public_key_and_signing_authority() {
+        let original = KeyPair::new_account();
+        let restored = KeyPair::from_seed(&original.seed().unwrap()).unwrap();
+        assert_eq!(original.public_key(), restored.public_key());
+        let user = KeyPair::new_user();
+        let claims = verified_claims(
+            &Token::new_user(original.public_key(), user.public_key()).sign(&restored),
+            &original,
+        );
+        assert_eq!(claims["iss"], original.public_key());
     }
 }

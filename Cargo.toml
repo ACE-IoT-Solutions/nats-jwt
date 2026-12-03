@@ -1,6 +1,6 @@
 [package]
 name = "nats-jwt"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2018"
 description = "JWT library for creating NATS JWTs"
 authors = ["James Birtles <jamesb@airca.st>"]
@@ -9,12 +9,15 @@ readme = "README.md"
 keywords = ["jwt", "nats", "nkey", "nkeys"]
 categories = ["api-bindings", "authentication"]
 repository = "https://github.com/AircastDev/nats-jwt"
-rust-version = "1.65"
+rust-version = "1.88"
 
 [dependencies]
 serde = { version = "1.0.103", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 data-encoding = "2.3"
-nkeys = "0.4"
+nkeys = "0.6"
+# Keep downstream lockfiles and minimal-version resolution above RUSTSEC-2026-0620.
+# nkeys 0.6 permits curve25519-dalek 5.0 through ed25519-dalek 3.
+curve25519-dalek = { version = "5.1", default-features = false }
 
